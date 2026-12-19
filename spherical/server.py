@@ -72,6 +72,7 @@ class State:
         self.restored_scene = None
         self.restored_limits = None
         self.integration_method = "inside"
+        self.add_mm = 0.
         self.sample_selection = None
         self.sample = self.sample_id = None
         self.workspace = tempfile.TemporaryDirectory(prefix='luna-')
@@ -91,8 +92,15 @@ class State:
         self.image_name = demo.name
         self.restored_scene = self.restored_limits = None
         self.integration_method = "inside"
+        self.add_mm = 0.
         self.sample_selection = None
         self.invalidate()
+
+    def set_thickness(self, placement, method):
+        # A reload must restore the relief and its clipping limits together.
+        self.integration_method = method
+        self.add_mm = placement.add_mm
+        self.restored_limits = dict(min_mm=placement.min_mm, max_mm=placement.max_mm)
 
     def invalidate(self):
         self.result = self.result_id = None
@@ -110,7 +118,7 @@ class State:
         return {'model': model, 'image': self.image_name, 'layers': self.store.layers,
                 'sample_available': True, 'sample_selection': self.sample_selection,
                 'restored_scene': self.restored_scene,
-                'integration_method': self.integration_method, 'integration_methods': ['inside', 'outside'],
+                'add_mm': self.add_mm, 'integration_method': self.integration_method, 'integration_methods': ['inside', 'outside'],
                 'image_size': list(self.motif.shape[:2][::-1]) if self.motif is not None else None,
                 'blender': bool(find_blender())}
 
@@ -274,18 +282,17 @@ class Handler(BaseHTTPRequestHandler):
             path=Path(state.workspace.name)/'project.stl'
             path.write_bytes(model)
             engine=Engine(path)
-            _,_,clean=store.parse(data,engine.radius)
+            _,common,clean=store.parse(data,engine.radius)
             restored_scene=scene_settings(data.get('scene',{}),engine.radius)
             method=integration_method(data.get("integration_method", "inside"))
             selection = data.get("sample_selection")
             selection = SampleSelection.read(selection, engine.radius).json() if selection is not None else None
             store.layers=clean
             state.sample_selection=selection
-            state.integration_method=method
+            state.set_thickness(common, method)
             state.engine,state.store,state.source_bytes=engine,store,model
             state.name=str(data.get('model_name','moon.stl'))[:250]
             state.restored_scene=restored_scene
-            state.restored_limits={'min_mm':data['min_mm'],'max_mm':data['max_mm']}
             state.invalidate()
             return self.json(state.info())
         data = json.loads(self.body(1024 * 1024))
@@ -308,25 +315,27 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ('/api/layers', '/api/preview-layers', '/api/project-save', '/api/apply'):
             method = integration_method(data.get('integration_method', 'inside'))
         if self.path == '/api/layers':
-            _,_,clean=state.store.parse(data,state.engine.radius)
+            _,common,clean=state.store.parse(data,state.engine.radius)
             state.store.layers=clean
-            state.integration_method=method
+            state.set_thickness(common, method)
             state.invalidate()
             return self.json(state.info())
         if self.path == '/api/preview-layers':
-            parsed,_,clean=state.store.parse(data,state.engine.radius)
+            parsed,common,clean=state.store.parse(data,state.engine.radius)
             state.store.layers=clean
-            state.integration_method=method
+            state.set_thickness(common, method)
             state.invalidate()
             return self.reply(state.store.preview(parsed,state.engine.radius),'image/png')
         if self.path == '/api/project-save':
-            _,_,clean=state.store.parse(data,state.engine.radius)
+            _,common,clean=state.store.parse(data,state.engine.radius)
             saved_scene=scene_settings(data.get('scene',{}),state.engine.radius)
             payload=dict(layers=clean,min_mm=data['min_mm'],max_mm=data['max_mm'],
                          model_name=state.name,scene=saved_scene,integration_method=method)
             selection = data.get('sample_selection')
             payload['sample_selection'] = SampleSelection.read(selection, state.engine.radius).json() if selection is not None else None
             current=dict(layers=clean,min_mm=data['min_mm'],max_mm=data['max_mm'],integration_method=method)
+            if common.add_mm:
+                current['add_mm'] = payload['add_mm'] = common.add_mm
             result_bytes=None
             if state.result and state.result_id==data.get('result_id') and state.result.stats['exportable'] and current==state.placement:
                 output=Path(state.workspace.name)/'project-result.stl'
@@ -338,11 +347,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/apply':
             parsed,placement,clean=state.store.parse(data,state.engine.radius)
             result = state.engine.calculate_layers(parsed, placement, method)
-            state.integration_method=method
+            state.set_thickness(placement, method)
             state.sample = state.sample_id = None
             state.result, state.result_id = result, uuid.uuid4().hex
             state.store.layers=clean
             state.placement = dict(layers=clean,min_mm=placement.min_mm,max_mm=placement.max_mm,integration_method=method)
+            if placement.add_mm:
+                state.placement['add_mm'] = placement.add_mm
             return self.json({'result_id': state.result_id, **result.stats})
         if self.path == '/api/sample-prepare':
             state.require_result(data.get('result_id'))

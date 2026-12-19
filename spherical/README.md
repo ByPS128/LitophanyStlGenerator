@@ -155,6 +155,19 @@ zobrazí skutečně posunuté vrcholy a jejich normály. Náhled nepředpovídá
 v ostrosti při rozptylu světla v konkrétním filamentu. Ten ověř srovnávacím tiskem.
 Starší běžící služba nabízí jen zadní integraci a vysvětluje postup aktualizace.
 
+**Zesílení tmavých tahů** v části **Tloušťka pro tisk** je společné pro všechny
+vrstvy a obě metody integrace. Při 0 mm se jas převádí na cílovou tloušťku
+od minima po maximum. Při kladné hodnotě se místo toho k původní tloušťce
+přičte zadaná hodnota násobená výslednou tmavostí vrstev. Bílá sama materiál
+nepřidá, jako krycí vrstva ale může zakrýt nižší kresbu. Pro čistý obrys použij
+černé tahy na průhledném pozadí.
+
+Například při 1,50 mm a dominanci 85 % požaduje plný černý tah přídavek
+1,275 mm na světlém povrchu i na tmavém moři. Pro takové zesílení musí být
+mezi původní tloušťkou a maximem dost místa. Minimum může zesílit příliš tenké
+místo v kresbě. Původní silnější stěnu tento režim nikdy nezeslabí, takže
+nesplnitelné meze mohou zablokovat export. Zkontroluj převisy na zvolené
+straně v náhledu vrstev tiskového programu. Luna je automaticky neodstraňuje.
 
 - Levé tlačítko a tažení otáčí kamerou, kolečko přibližuje, pravé tlačítko posouvá pohled.
 - **Ctrl + kliknutí** ukotví střed obrázku na STL; **Ctrl + tažení** jej přesouvá.
@@ -163,7 +176,7 @@ Starší běžící služba nabízí jen zadní integraci a vysvětluje postup a
 - **Shift při změně rozměrů drží aktuální poměr stran**, také při úpravě
   číselných polí. U polí drž Shift při změně hodnoty; samotné načtení nastavení
   poměr nemění. Rozměry jsou měřené po povrchu koule, nikoli v obrazových bodech.
-- Dominance míchá původní tloušťku s cílovou tloušťkou motivu.
+- Dominance řídí váhu vrstvy při míchání tloušťky nebo přidávání materiálu.
 - Režimy Povrch, Podsvícení a Tloušťka ukazují reliéf, aproximaci průchodu
   světla a barevnou kontrolu stěny. Červená značí odchylku od nastavených mezí.
 - „Přepočítat a ověřit model“ přepne náhled na skutečně upravenou geometrii
@@ -246,7 +259,9 @@ Výsledné šedé RGBA PNG je přesný vstup pro geometrii; originál se nepřep
 Změny se po krátkém odkladu promítnou do náhledu obrázku a společné mapy motivů
 na kouli. Kamera zůstává interaktivní během přepočtu mapy.
 
-Projekt formátu 2 obsahuje:
+Při nulovém zesílení se používá formát 2. Kladné zesílení se ukládá jako
+`add_mm` ve formátu 3, aby starší verze Luny takový projekt odmítla a nemohla
+omylem vytvořit jiný reliéf. Projekty bez této hodnoty se otevřou s 0 mm.
 
 Prohlížeč stáhne jediný soubor `.luna`, tedy ZIP s vlastní příponou. Nevyžaduje
 povolení ukládat více souborů ani přístup k celé složce. Umístění staženého souboru
@@ -279,7 +294,7 @@ tisk (.stl)“. Zpráva po uložení výslovně uvádí, zda archiv obsahuje akt
 4. Azimutální ekvidistantní mapování promítne PNG kolem kotvy. Obraz se načítá
    nejvýše v rozlišení 1600 × 1600. Jas RGB je vážený součtem 0,2126 / 0,7152 /
    0,0722; výpočty používají hodnoty obrázku bez dalšího gama převodu.
-5. Cílová tloušťka je `min + (1 - jas) * (max - min)`. Míra směsi je
+5. Výchozí cílová tloušťka je `min + (1 - jas) * (max - min)`. Míra směsi je
    `alfa * dominance * změkčení okraje`. Barva se před interpolací násobí alfou,
    takže skryté RGB pod průhlednými body nevytváří barevné okraje. Vrstvy se
    skládají nad sebou v této násobené reprezentaci a meze se uplatní na společný
@@ -290,7 +305,9 @@ tisk (.stl)“. Zpráva po uložení výslovně uvádí, zda archiv obsahuje akt
    vrcholů. Nezasažené vrcholy mají nulovou kapacitu pro korekci. Korekce může
    lokálně změnit požadovanou dominanci, aby dodržela tloušťku.
 8. Ověření používá skutečné nové trojúhelníky: směry všech původních vrcholů,
-   úhlovou síť a středy měněných trojúhelníků. Nové chybějící průsečíky nebo
+   úhlovou síť, středy měněných trojúhelníků a směry, kde se při pohledu ze
+   středu koule kříží měněné hrany s hranami protější stěny. Tyto směry
+   vstupují také do korekce tloušťky. Nové chybějící průsečíky nebo
    odchylka větší než 0,015 mm blokují export. Nejednoznačné paprsky již v
    původním modelu se vykazují zvlášť jako `source_ambiguous`.
 
@@ -314,6 +331,10 @@ tisk (.stl)“. Zpráva po uložení výslovně uvádí, zda archiv obsahuje akt
   skutečně změřený výsledek. Jemné detaily rychlého náhledu nemusí STL zachytit.
 - Světelný náhled je aproximace s útlumem materiálu v 1/mm, nikoli kalibrovaná
   předpověď výtisku. Poloha LED je omezena pro finální scénu na 80 % poloměru.
+  Pro srovnání materiálů vytiskni stejný výřez se stejným nastavením. Vyfoť
+  oba díly čelně před rovnoměrným světlem v jednom záběru a potom jim vyměň
+  místa. Při stejné expozici a vyvážení bílé půjde lépe odlišit vliv materiálu
+  od změny osvětlení. Pro posouzení změny geometrie naopak ponech stejný materiál.
 - První načtení a ověřování velkého STL zabere několik až desítky sekund.
   Tato verze serializuje výpočty a nemá rušení rozpracovaného přepočtu.
 

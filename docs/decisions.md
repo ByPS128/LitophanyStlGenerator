@@ -1,5 +1,23 @@
 # Dodané změny a rozhodnutí
 
+## 2026-12-19 — Zesílení obrysů na Měsíci a kontrola tloušťky mezi vrcholy
+
+**Co** — Kulový editor umí k místní tloušťce přidat materiál podle tmavosti
+kresby. Tím lze zvýraznit obrys i v silnější stěně měsíčního moře.
+
+**Jak** — Kladné `add_mm` využívá složenou tmavost včetně dominance a průhlednosti.
+Korekce nesmí ubrat původní materiál. Tento režim používá formát projektu 3,
+nulové zesílení zachovává formát 2 a původní převod jasu. V obou režimech se
+měří a korigují i směry průsečíků průmětů hran obou stěn. Na výřezu 44 × 35 mm
+při původním převodu ubylo v nezávislé síti 68 265 platných měření překročení
+maxima 2,85 mm s tolerancí 0,015 mm z 31 na nulu. Vzorkování nezaručuje
+tisk bez podpor. Světelný náhled zatím neobsahuje kalibraci rozptylu v plastu.
+
+**Odkazy** — [Úkol 11](https://github.com/ByPS128/LitophanyStlGenerator/issues/11)
+navazuje na [úkol 1](https://github.com/ByPS128/LitophanyStlGenerator/issues/1),
+[úkol 5](https://github.com/ByPS128/LitophanyStlGenerator/issues/5)
+a [úkol 9](https://github.com/ByPS128/LitophanyStlGenerator/issues/9).
+
 ## 2026-11-09 — Samostatně stojící zkušební výřez Měsíce
 
 **Co:** Kulový editor umí vyznačit obdélník nezávisle na vrstvách, vytvořit výběr

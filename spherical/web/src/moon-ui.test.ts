@@ -18,7 +18,7 @@ function json(data:unknown){return new Response(JSON.stringify(data));}
 async function boot(legacy=false,selected='inside'){
   vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
     if(url==='/api/info')return json({model:{radius:100,min_mm:.7,max_mm:3,name:'moon',triangles:0},layers:[],
-      ...(!legacy?{integration_methods:['inside','outside'],integration_method:selected}:{})});
+      ...(!legacy?{integration_methods:['inside','outside'],integration_method:selected,add_mm:1.5}:{})});
     if(url==='/api/mesh'||url==='/api/verified')return new Response(new ArrayBuffer(8));
     if(url==='/api/preview-layers')return new Response('atlas');
     if(url==='/api/apply')return json({result_id:'verified',exportable:true,min_mm:null,edited_vertices:0,samples:0,untouched_outside:0,repairs:0});
@@ -49,11 +49,24 @@ it('allows method selection without layers, invalidates export, and sends the se
   expect(JSON.parse(String(calls.at(-1)![1]!.body)).integration_method).toBe('outside');
   expect(button('export').disabled).toBe(false);
 });
+it('restores additive thickness and invalidates export on changes',async()=>{
+  await boot();
+  const field=document.getElementById('add-mm') as HTMLInputElement;
+  expect(document.getElementById('outline-settings')!.hidden).toBe(false);
+  expect(field.valueAsNumber).toBe(1.5);
+  button('apply').click();
+  await vi.waitFor(()=>expect(button('export').disabled).toBe(false));
+  const call=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/apply')!;
+  expect(JSON.parse(String(call[1]!.body)).add_mm).toBe(1.5);
+  field.value='0';field.dispatchEvent(new Event('input'));
+  expect(button('export').disabled).toBe(true);
+  expect(document.getElementById('add-note')!.textContent).toContain('původní převod');
+});
 it('restores the project method',async()=>{
   await boot(false,'outside');expect(method().value).toBe('outside');
 });
 it('explains an older service instead of pretending front integration works',async()=>{
-  await boot(true);expect(method().disabled).toBe(true);expect(method().value).toBe('inside');
+  await boot(true);expect(document.getElementById('outline-settings')!.hidden).toBe(true);expect(method().disabled).toBe(true);expect(method().value).toBe('inside');
   expect(method().title).toContain('pouze zadní integraci');
   const reason=method().closest('.ux-control')!.querySelector('.ux-reason') as HTMLElement;
   expect(reason.hidden).toBe(false);expect(reason.textContent).toContain('Ulož projekt');

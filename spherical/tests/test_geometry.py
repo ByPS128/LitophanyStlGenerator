@@ -5,7 +5,7 @@ from PIL import Image
 import vtk
 from vtk.util.numpy_support import vtk_to_numpy
 
-from engine import Engine
+from engine import Engine, edge_crossings
 from geometry import Placement, blend, load_motif, motif_at, polydata
 from server import scene_settings
 
@@ -29,6 +29,33 @@ def test_black_white_and_gray_map_to_target_thickness():
 
 def test_partial_alpha_blends_original_wall():
     np.testing.assert_allclose(blend(np.array([2.]), np.array([[0., .5]]), placement()), [1.35])
+
+
+def test_additive_relief_has_equal_contrast_until_limited():
+    p = placement(add_mm=1.5, max_mm=4.2)
+    tone = np.array([[.85, .85], [.85, .85], [.25, .5], [1, 1], [1, 1], [0, 1], [0, 0]])
+    source = np.array([1., 2.5, 2., 4., 5., .1, 5.])
+    np.testing.assert_allclose(blend(source, tone, p), [2.275, 3.775, 2.375, 4.2, 5., .1, 5.])
+
+
+@pytest.mark.parametrize('bad', [-1, 25, None, False, '1.5', float('nan'), float('inf')])
+def test_bad_addition_is_rejected(bad):
+    with pytest.raises(ValueError, match='Zesílení'):
+        placement(add_mm=bad)
+
+
+def test_radial_crossings_find_off_center_peak_between_vertices():
+    # Project onto the plane x=1. The first fixed edge crosses at y=.3, z=0.
+    # The second misses, the third only touches the original endpoint.
+    points = np.array([[1., -.3, 0], [1., .4, 0],
+                       [1., .3, -.1], [1., .3, .2],
+                       [1., .5, -.2], [1., .5, .2], [1., .4, .2]])
+    directions = points / np.linalg.norm(points, axis=1, keepdims=True)
+    a = np.array([[0, 1]])
+    b = np.array([[2, 3], [4, 5], [1, 6]])
+    for moving, fixed in [(a, b), (b, a)]:
+        rays = edge_crossings(directions, moving, fixed)
+        np.testing.assert_allclose(rays / rays[:, :1], [[1., .3, 0]], atol=1e-12)
 
 
 def test_hidden_rgb_is_irrelevant():

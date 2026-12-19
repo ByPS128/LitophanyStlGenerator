@@ -41,6 +41,24 @@ def test_noop_preserves_out_of_bounds_source(engine, method, empty):
     assert result.stats['exportable']
 
 
+@pytest.mark.parametrize('method', ['inside', 'outside'])
+def test_positive_relief_never_thins_and_white_is_unchanged(engine, method):
+    p = placement(strength=.8, add_mm=1.5, max_mm=4.2)
+    black = np.ones((8, 8, 2))
+    result = engine.calculate(black, p, method)
+    assert result.stats['exportable']
+    delta = np.linalg.norm(result.points-engine.center, axis=1)-engine.radii
+    added = delta if method == 'outside' else -delta
+    assert added.min() > -1e-5
+    assert added.max() == pytest.approx(1.2, abs=1e-4)
+    for channel in (0, 1):
+        empty = black.copy()
+        empty[..., :channel+1] = 0
+        result = engine.calculate(empty, p, method)
+        np.testing.assert_array_equal(result.points, engine.points)
+        assert not result.stats['edited_vertices']
+
+
 def test_unknown_method_rejected(engine):
     with pytest.raises(ValueError, match='metoda integrace'):
         engine.calculate_layers([], placement(), 'sideways')
@@ -83,10 +101,27 @@ def test_http_method_roundtrip_and_result_revision(server, engine, monkeypatch):
     assert included == 'false'
     post('/api/preview-layers', {**composition, 'integration_method': 'sideways'}, 400)
     assert state.integration_method == 'outside'
+    additive = {**composition, 'add_mm': 1.5, 'max_mm': 4.2}
+    raw, _ = post('/api/layers', additive)
+    assert json.loads(raw)['model']['max_mm'] == 4.2
+    assert state.info()['add_mm'] == 1.5
+    raw, _ = post('/api/apply', additive)
+    added_token = json.loads(raw)['result_id']
+    raw, included = post('/api/project-save', {**additive, 'result_id': added_token})
+    assert included == 'true'
+    manifest = LayerStore.read(raw)[2]
+    assert manifest['version'] == 3 and manifest['add_mm'] == 1.5
+    _, included = post('/api/project-save', {**additive, 'add_mm': 0, 'result_id': added_token})
+    assert included == 'false'
+    restored, _ = post('/api/project-open', raw)
+    assert json.loads(restored)['add_mm'] == 1.5
+    post('/api/preview-layers', {**composition, 'add_mm': -1}, 400)
+    assert state.add_mm == 1.5
     # Old archives with no method always restore the existing inside behavior.
     legacy = state.store.save(state.source_bytes, {'layers': [], 'min_mm': .7, 'max_mm': 3})
     restored, _ = post('/api/project-open', legacy)
     assert json.loads(restored)['integration_method'] == 'inside'
+    assert json.loads(restored)['add_mm'] == 0
     raw, _ = post('/api/apply', composition)
     token = json.loads(raw)['result_id']
     post('/api/preview-layers', {**composition, 'integration_method': 'inside'})

@@ -5,7 +5,7 @@ export function createMaterial() {
     uniforms: {
       anchor:{value:new THREE.Vector3(1,0,0)}, east:{value:new THREE.Vector3(0,1,0)}, north:{value:new THREE.Vector3(0,0,1)},
       radius:{value:100}, width:{value:90}, height:{value:75}, angle:{value:0}, strength:{value:.65},
-      minimum:{value:.7}, maximum:{value:2.7}, motif:{value:new THREE.Texture()}, motifSize:{value:new THREE.Vector2(1,1)},
+      addMM:{value:0}, minimum:{value:.7}, maximum:{value:2.7}, motif:{value:new THREE.Texture()}, motifSize:{value:new THREE.Vector2(1,1)},
       hasMotif:{value:false}, verified:{value:false}, original:{value:false}, mode:{value:1}, layered:{value:false},
       brightness:{value:1}, ledColor:{value:new THREE.Vector3(1,1,1)}, led:{value:new THREE.Vector3()}, attenuation:{value:.78}
     },
@@ -17,10 +17,18 @@ export function createMaterial() {
     `,
     fragmentShader:`
       uniform vec3 anchor,east,north,ledColor,led;
-      uniform float radius,width,height,angle,strength,minimum,maximum,brightness,attenuation;
+      uniform float addMM,radius,width,height,angle,strength,minimum,maximum,brightness,attenuation;
       uniform sampler2D motif; uniform vec2 motifSize;
       uniform bool hasMotif,verified,original,layered; uniform int mode;
       varying vec3 p,n; varying float thickness,body;
+      float applyTone(float wall,vec2 tone){
+        if(addMM>0.){
+          if(tone.x<=0.)return wall;
+          return max(wall,clamp(wall+addMM*tone.x,minimum,maximum));
+        }
+        if(tone.y<=0.)return wall;
+        return clamp(wall*(1.-tone.y)+minimum*tone.y+(maximum-minimum)*tone.x,minimum,maximum);
+      }
       void main(){
         vec3 direction=normalize(p); float t=thickness;
         if(hasMotif && !verified && !original && layered && body>=.999){
@@ -28,7 +36,7 @@ export function createMaterial() {
           float latitude=asin(clamp(direction.z,-1.,1.));
           vec2 uv=vec2((longitude+3.141592653589793)/6.283185307179586,(latitude+1.570796326794897)/3.141592653589793);
           vec2 sampleValue=texture2D(motif,(uv*(motifSize-1.)+.5)/motifSize).rg;
-          if(sampleValue.y>0.)t=clamp(t*(1.-sampleValue.y)+minimum*sampleValue.y+(maximum-minimum)*sampleValue.x,minimum,maximum);
+          t=applyTone(t,sampleValue);
         }
         if(hasMotif && !verified && !original && !layered && strength>0. && body>=.999){
           float cosine=clamp(dot(direction,anchor),-1.,1.);
@@ -42,7 +50,7 @@ export function createMaterial() {
             vec2 sampleValue=texture2D(motif,sampleUV).rg;
             float edge=clamp(min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y))/.025,0.,1.);
             sampleValue*=edge*edge*(3.-2.*edge)*strength;
-            if(sampleValue.y>0.) t=clamp(t*(1.-sampleValue.y)+minimum*sampleValue.y+(maximum-minimum)*sampleValue.x,minimum,maximum);
+            t=applyTone(t,sampleValue);
           }
         }
         vec3 normal=normalize(n);
