@@ -22,7 +22,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
     <button id="add-url" class="quiet wide">＋ Přidat obrázek z URL</button><div class="fields"><button id="replace-file">Změnit obrázek z počítače</button><button id="replace-url">Změnit obrázek z URL</button></div><div id="layer-list" class="layer-list" aria-label="Vrstvy motivů"></div>
     <label class="layer-name">Název vybrané vrstvy<input id="layer-name" type="text" maxlength="250" placeholder="Vyber vrstvu"></label>
     <div class="layer-actions"><button id="layer-up" title="Posunout výš">↑</button><button id="layer-down" title="Posunout níž">↓</button><button id="layer-copy">Duplikovat</button><button id="layer-remove">Odebrat</button></div>
-    <p id="layer-state-note" class="ux-group-note" role="status" hidden></p><p class="hint">Průhlednost chrání původní povrch. Bílá ztenčuje stěnu, černá ji zesiluje.</p>
+    <p id="layer-state-note" class="ux-group-note" role="status" hidden></p><p class="hint">Průhlednost chrání původní povrch. Způsob převodu jasu nastavíš v části Tloušťka pro tisk.</p>
   </section>
   <section id="image-editor"><div class="section-title"><span>02</span><h2>Úpravy vybraného PNG</h2></div>
     <p id="image-state-note" class="ux-group-note" hidden></p><canvas id="image-preview" width="280" height="190" aria-label="Náhled upraveného obrázku"></canvas>
@@ -51,6 +51,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
     <div class="fields"><label>Minimum <em>mm</em><input id="minimum" type="number" min=".1" step=".05" value=".7"></label><label>Maximum <em>mm</em><input id="maximum" type="number" min=".2" step=".05" value="2.7"></label></div>
     <label>Metoda integrace<select id="integration-method" aria-describedby="integration-note"><option value="inside">Zezadu — vnitřní stěna</option><option value="outside">Zepředu — vnější povrch</option></select></label>
     <p id="integration-note" class="hint"></p>
+    <div id="outline-settings" hidden>
+      <label>Zesílení tmavých tahů <em>mm</em><input id="add-mm" type="number" min="0" step="0.05" value="0" aria-describedby="add-note"></label>
+      <p class="hint" id="add-note"></p>
+    </div>
     <p class="hint">Meze se vynucují v upravované oblasti. Rychlý náhled simuluje tloušťku; změnu skutečného povrchu zobrazí až přepočet. Ostrost prosvícení porovnej zkušebním tiskem.</p>
     <button id="apply" class="primary" disabled>Přepočítat a ověřit model <span>→</span></button>
     <p id="validation" class="hint">Před exportem ověříme skutečnou geometrii.</p>
@@ -153,6 +157,11 @@ function update(){
   el("integration-note").textContent=el<HTMLSelectElement>("integration-method").value==="outside"
     ?"Mění se vnější povrch v místě motivu, včetně kráterů. Vnitřní stěna zůstává zachovaná. Platí pro všechny vrstvy."
     :"Mění se vnitřní stěna. Vnější krátery zůstávají zachované. Platí pro všechny vrstvy.";
+  const addition=value('add-mm');
+  u.addMM.value=Number.isFinite(addition)?addition:0;
+  el('add-note').textContent=addition>0
+    ?`Černá přidá při plné dominanci až ${fmt(addition)} mm k původní stěně. Bílá nepřidá nic. Platí pro všechny vrstvy. Maximum může zesílení omezit. Před tiskem zkontroluj převisy.`
+    :'Při 0 mm platí původní převod od bílé (minimum) po černou (maximum). Pro přidání materiálu nad původní povrch zadej kladné číslo.';
   if(Number.isFinite(p.width_mm)&&p.width_mm>0)previousWidth=p.width_mm;
   if(Number.isFinite(p.height_mm)&&p.height_mm>0)previousHeight=p.height_mm;
   u.anchor.value.copy(anchor);u.east.value.copy(b.east);u.north.value.copy(b.north);
@@ -188,7 +197,9 @@ function composition(){
   const minimum=value('minimum'),maximum=value('maximum');
   validatePlacement({anchor:[1,0,0],width_mm:1,height_mm:1,angle_deg:0,strength:0,min_mm:minimum,max_mm:maximum},model.radius);
   for(const layer of layers)validatePlacement({...layer.placement,min_mm:minimum,max_mm:maximum},model.radius);
-  return {layers:structuredClone(layers),min_mm:minimum,max_mm:maximum,integration_method:el<HTMLSelectElement>('integration-method').value};
+  const addition=value('add-mm');
+  if(!Number.isFinite(addition)||addition<0||addition>=model.radius/4)throw new Error('Zesílení musí být nezáporné a menší než čtvrtina poloměru.');
+  return {layers:structuredClone(layers),min_mm:minimum,max_mm:maximum,add_mm:addition,integration_method:el<HTMLSelectElement>('integration-method').value};
 }
 function selectLayer(id:string|null,saveCurrent=true){
   if(saveCurrent)syncSelected();selectedId=id;const layer=layers.find(l=>l.id===id);
@@ -292,6 +303,8 @@ async function loadInfo(info:any,reset:boolean){
   sampleTool.available=!!info.sample_available;
   integrationAvailable=Array.isArray(info.integration_methods)&&info.integration_methods.includes("outside");
   el<HTMLSelectElement>("integration-method").value=integrationAvailable?(info.integration_method??"inside"):"inside";
+  el('outline-settings').hidden=info.add_mm===undefined;
+  if(reset)setValue('add-mm',info.add_mm??0);
   const oldModel=model;model=info.model;layers=info.layers??[];hasMotif=layers.some(l=>l.enabled);selectedId=null;
   el('stl-name').textContent=model?.name||'Načíst STL ↗';
   el('blender-info').textContent=info.blender?'Blender je dostupný. Finální výpočet poběží na tomto počítači.':'Blender nebyl nalezen. Scénu můžeš stáhnout a otevřít na počítači s Blenderem 4.2 nebo novějším.';
@@ -312,7 +325,7 @@ async function loadInfo(info:any,reset:boolean){
 }
 
 el('integration-method').addEventListener('change',()=>{invalidate();update();});
-for(const id of ['width','height','angle','strength','minimum','maximum'])el(id).addEventListener('input',()=>{
+for(const id of ['width','height','angle','strength','minimum','maximum','add-mm'])el(id).addEventListener('input',()=>{
   if((id==='width'||id==='height')&&shiftDown&&Number.isFinite(value(id))&&value(id)>0){
     const [w,h]=resizeDimensions(previousWidth,previousHeight,id,value(id),true,model?Math.PI*model.radius:Infinity);
     setValue('width',Number(w.toFixed(3)));setValue('height',Number(h.toFixed(3)));

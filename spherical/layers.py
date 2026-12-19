@@ -54,7 +54,7 @@ class LayerStore:
     def parse(self, data, radius):
         minimum, maximum = float(data['min_mm']), float(data['max_mm'])
         common = Placement.read(dict(anchor=[1,0,0],width_mm=radius,height_mm=radius,angle_deg=0,
-                                     strength=0,min_mm=minimum,max_mm=maximum),radius)
+                                     strength=0,min_mm=minimum,max_mm=maximum,add_mm=data.get("add_mm", 0.)),radius)
         layers = data.get('layers',[])
         if not isinstance(layers,list):
             raise ValueError('Vrstvy musí být seznam.')
@@ -96,7 +96,10 @@ class LayerStore:
         referenced={layer['image_id'] for layer in data['layers']}
         output=BytesIO()
         with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
-            manifest={'version':2,**data,'images':{},'processed_images':{},'result_stl':None}
+            # Older editors must reject additive projects rather than silently printing
+            # them with the absolute mapping. Keep ordinary projects backwards compatible.
+            version = 3 if data.get('add_mm') else 2
+            manifest={**data,'version':version,'images':{},'processed_images':{},'result_stl':None}
             if model_bytes is not None:
                 archive.writestr('source.stl',model_bytes)
             for image_id in referenced:
@@ -129,7 +132,7 @@ class LayerStore:
             manifest=json.loads(archive.read('project.json'))
             if not isinstance(manifest,dict) or not isinstance(manifest.get('layers'),list):
                 raise ValueError('Neplatná metadata projektu.')
-            if manifest.get('version') not in (1,2):
+            if manifest.get('version') not in (1,2,3) or (manifest['version'] == 3 and not manifest.get('add_mm')):
                 raise ValueError('Nepodporovaná verze projektu.')
             model=archive.read('source.stl') if manifest.get('kind') != 'flat' or 'source.stl' in names else b''
             if len(model)>200*1024**2:

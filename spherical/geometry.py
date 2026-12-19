@@ -22,6 +22,7 @@ class Placement:
     strength: float
     min_mm: float
     max_mm: float
+    add_mm: float = 0.
 
     @classmethod
     def read(cls, data, radius):
@@ -38,7 +39,11 @@ class Placement:
             raise ValueError("Zkontroluj kotvu a rozměry motivu. Maximum je půlobvod koule.")
         if not (0 <= strength <= 1 and 0 < minimum < maximum < radius / 4):
             raise ValueError("Zkontroluj sílu motivu a minimální a maximální tloušťku.")
-        return cls(anchor / length, *values)
+        addition = data.get("add_mm", 0.)
+        if (isinstance(addition, bool) or not isinstance(addition, (float, int))
+                or not 0 <= addition < radius / 4):
+            raise ValueError("Zesílení musí být nezáporné a menší než čtvrtina poloměru.")
+        return cls(anchor / length, *values, float(addition))
 
 
 def load_motif(source):
@@ -82,6 +87,12 @@ def motif_at(directions, radius, motif, placement):
 
 def blend(thickness, tone, placement):
     premultiplied_darkness, alpha = tone[..., 0], tone[..., 1]
+    if placement.add_mm:
+        # Composite darkness already includes transparency, dominance and layer order.
+        # White adds nothing. If the original is too thick, report it instead of thinning it.
+        raised = np.clip(thickness + placement.add_mm * premultiplied_darkness,
+                         placement.min_mm, placement.max_mm)
+        return np.where(premultiplied_darkness > 0, np.maximum(thickness, raised), thickness)
     target = placement.min_mm * alpha + (placement.max_mm - placement.min_mm) * premultiplied_darkness
     result = thickness * (1 - alpha) + target
     # Bounds apply only inside the motif. Alpha=0 and strength=0 are exact no-ops.

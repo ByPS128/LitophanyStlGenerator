@@ -22,6 +22,54 @@ class Result:
     stats: dict
 
 
+def edge_crossings(directions, moving, fixed):
+    """Sample where radial interpolation changes triangle on both walls at once.
+
+    An edge projects to the shorter great-circle arc between its endpoint directions.
+    Arc midpoints and half-angle chord radii give conservative search balls. Bucket
+    by radius so that a few long edges at the collar do not inflate every query.
+    """
+    from scipy.spatial import cKDTree
+
+    def dot(u, v):
+        return np.einsum('ij,ij->i', u, v)
+
+    def bounds(edges):
+        a, b = directions[edges[:, 0]], directions[edges[:, 1]]
+        center = a + b
+        center /= np.linalg.norm(center, axis=1, keepdims=True)
+        return center, np.linalg.norm(a - center, axis=1)
+
+    if not len(moving) or not len(fixed):
+        return np.empty((0, 3))
+    mid, radii = bounds(moving)
+    other_mid, other_radii = bounds(fixed)
+    buckets = np.frexp(other_radii)[1]
+    result = []
+    for bucket in np.unique(buckets):
+        ids = np.flatnonzero(buckets == bucket)
+        tree = cKDTree(other_mid[ids])
+        limit = other_radii[ids].max()
+        for start in range(0, len(mid), 4096):
+            part = slice(start, start + 4096)
+            near = tree.query_ball_point(mid[part], radii[part] + limit)
+            count = np.fromiter(map(len, near), dtype=int)
+            if not count.any():
+                continue
+            left = np.repeat(moving[part], count, axis=0)
+            right = fixed[ids[np.concatenate(near).astype(int)]]
+            a, b = directions[left[:, 0]], directions[left[:, 1]]
+            c, d = directions[right[:, 0]], directions[right[:, 1]]
+            # Strict opposite sides exclude endpoints already probed as vertices.
+            n, m = np.cross(a, b), np.cross(c, d)
+            ca, cb = dot(m, a), dot(m, b)
+            keep = (ca * cb < 0) & (dot(n, c) * dot(n, d) < 0)
+            if keep.any():
+                hits = a[keep] + (b[keep] - a[keep]) * (ca[keep] / (ca[keep] - cb[keep]))[:, None]
+                result.append(hits / np.linalg.norm(hits, axis=1, keepdims=True))
+    return np.concatenate(result) if result else np.empty((0, 3))
+
+
 class Engine(Moon):
     def __init__(self, filename, atlas_width=320):
         super().__init__(filename, atlas_width)
@@ -76,6 +124,14 @@ class Engine(Moon):
         else:
             low[changed] = self.radii[changed] / (self.outer_r[changed]-placement.min_mm)
             high[changed] = self.radii[changed] / (self.outer_r[changed]-placement.max_mm)
+        if placement.add_mm:
+            # Positive relief must not cross the original wall, even during correction.
+            if method == "outside":
+                high[changed] = np.minimum(high[changed], 1.)
+                low = np.minimum(low, high)
+            else:
+                low[changed] = np.maximum(low[changed], 1.)
+                high = np.maximum(low, high)
         scale = np.clip(scale, low, high)
         margin = min(.005, (placement.max_mm-placement.min_mm)*.05)
         if method == "outside":
@@ -111,7 +167,8 @@ class Engine(Moon):
         method = integration_method(method)
         tone = compose_tones(self.directions, self.radius, layers)
         editable = self.editable_outer if method == "outside" else self.editable
-        changed = editable & (tone[:, 1] > 1e-8)
+        channel = 0 if placement.add_mm else 1
+        changed = editable & (tone[:, channel] > 1e-8)
         ids = np.flatnonzero(changed)
         points = self.points.copy()
         if len(ids):
@@ -123,12 +180,23 @@ class Engine(Moon):
 
         faces_changed = np.any(changed[self.faces], axis=1)
         before_tri = self.points[self.faces[faces_changed]].astype(float)
-        centroids = before_tri.mean(axis=1)-self.center
-        centroids /= np.maximum(np.linalg.norm(centroids,axis=1,keepdims=True),1e-12)
-        probe = np.concatenate([self.directions,self._atlas_rays[0],centroids])
-        centroid_inner, centroid_outer = self.rays.radii(centroids)
-        source_inner = np.concatenate([self.inner_r,self._atlas_rays[1],centroid_inner])
-        source_outer = np.concatenate([self.outer_r,self._atlas_rays[2],centroid_outer])
+        extra = before_tri.mean(axis=1)-self.center
+        extra /= np.maximum(np.linalg.norm(extra,axis=1,keepdims=True),1e-12)
+        if len(ids):
+            # Each edge of a closed oriented mesh occurs once in each direction.
+            start = self.faces.ravel()
+            end = np.roll(self.faces, -1, axis=1).ravel()
+            edges = np.column_stack((start[start < end], end[start < end]))
+            moving = edges[changed[edges].any(axis=1)]
+            opposite = np.zeros(len(points), dtype=bool)
+            opposite[self.interior if method == "outside" else self.outward] = True
+            fixed = edges[opposite[edges].any(axis=1)]
+            crossings = edge_crossings(self.directions, moving, fixed)
+            extra = np.concatenate([extra, crossings])
+        probe = np.concatenate([self.directions, self._atlas_rays[0], extra])
+        extra_inner, extra_outer = self.rays.radii(extra)
+        source_inner = np.concatenate([self.inner_r, self._atlas_rays[1], extra_inner])
+        source_outer = np.concatenate([self.outer_r, self._atlas_rays[2], extra_outer])
         if len(ids):
             points = self.constrain(points,changed,probe,placement,method)
         # Exact array identity outside selected editable alpha and on the opposite wall.
@@ -146,10 +214,10 @@ class Engine(Moon):
 
         rays = RaySampler(polydata(points, self.faces), self.center, float(np.linalg.norm(points-self.center, axis=1).max()) * 1.15)
         # Validate actual triangles, not the target texture. Include all original
-        # vertex directions, atlas rays, and centroids of modified triangles.
+        # vertex directions, atlas rays, modified face centroids and projected edge crossings.
         inner, outer = rays.radii(probe)
         measured = outer - inner
-        coverage = compose_tones(probe, self.radius, layers)[:, 1]
+        coverage = compose_tones(probe, self.radius, layers)[:, channel]
         # Limits concern the spherical body only; the mounting collar is fixed.
         # Body membership belongs to the source. Reclassifying it after a thick
         # edit could silently exclude the very samples we need to validate.
